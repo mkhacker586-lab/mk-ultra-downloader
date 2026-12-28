@@ -4,19 +4,22 @@ export default async function handler(req, res) {
   }
 
   const { url, mode } = req.body || {};
-  if (!url || typeof url !== 'string') {
+  if (!url || typeof url !== 'string' || !url.trim()) {
     return res.status(400).json({ error: 'Valid URL is required.' });
   }
 
-  const extractorUrl = process.env.MEDIA_EXTRACTOR_URL;
-  const extractorKey = process.env.MEDIA_EXTRACTOR_KEY;
-  const rapidApiHost = process.env.RAPIDAPI_HOST;
+  const extractorUrl = (process.env.MEDIA_EXTRACTOR_URL || '').trim();
+  const extractorKey = (process.env.MEDIA_EXTRACTOR_KEY || '').trim();
+  const rapidApiHost = (process.env.RAPIDAPI_HOST || '').trim();
 
   if (!extractorUrl) {
     return res.status(501).json({
       error: 'MEDIA_EXTRACTOR_URL is not configured in Vercel Environment Variables.'
     });
   }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
 
   try {
     const headers = { 'Content-Type': 'application/json' };
@@ -32,13 +35,21 @@ export default async function handler(req, res) {
     const upstream = await fetch(extractorUrl, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ url, mode: mode || 'video' })
+      body: JSON.stringify({ url: url.trim(), mode: mode || 'video' }),
+      signal: controller.signal
     });
 
-    const raw = await upstream.json().catch(() => ({}));
+    const rawText = await upstream.text();
+    let raw = {};
+    try {
+      raw = rawText ? JSON.parse(rawText) : {};
+    } catch {
+      raw = { message: rawText.slice(0, 200) };
+    }
+
     if (!upstream.ok || raw.error) {
       return res.status(502).json({
-        error: raw.error || raw.message || 'Upstream extractor failed.'
+        error: raw.error || raw.message || `Upstream HTTP ${upstream.status}`
       });
     }
 
@@ -99,7 +110,13 @@ export default async function handler(req, res) {
       audioUrl,
       images
     });
-  } catch {
-    return res.status(500).json({ error: 'Failed to reach media extractor.' });
+  } catch (err) {
+    const reason =
+      err?.name === 'AbortError'
+        ? 'Upstream timeout (20s)'
+        : err?.cause?.code || err?.message || 'Fetch failed';
+    return res.status(500).json({ error: `Extractor error: ${reason}` });
+  } finally {
+    clearTimeout(timer);
   }
 }
