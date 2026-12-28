@@ -18,6 +18,13 @@ export default async function handler(req, res) {
     });
   }
 
+  const isAscii = (str) => /^[\x00-\x7F]*$/.test(str);
+  if (!isAscii(extractorUrl) || !isAscii(extractorKey) || !isAscii(rapidApiHost)) {
+    return res.status(400).json({
+      error: 'Vercel Env Vars contain non-ASCII characters (like — or spaces). Re-enter clean key/host/URL.'
+    });
+  }
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20000);
 
